@@ -3,8 +3,10 @@ import { PageData } from "../types/page";
 import {
     getPagesByPriority,
     normalizeWhitespace,
-    unique,
+    topN,
 } from "../utils/extractor.utils";
+
+import { MAX_PHONES } from "../utils/constants";
 
 interface PhoneCandidate {
     phone: string;
@@ -19,46 +21,33 @@ class PhoneExtractor {
     private readonly PRIORITY: Record<string, number> = {
 
         "main office": 100,
-
         "corporate office": 95,
-
         "head office": 90,
-
         "telephone": 85,
-
         "phone": 80,
-
         "tel": 75,
-
         "contact": 70,
-
         "mobile": 50,
-
         "whatsapp": 40,
 
     };
 
-    private readonly IGNORE = [
+    private readonly IGNORE = ["fax"];
 
-        "fax",
+    /**
+     * A bare "YYYY-YYYY" or "YYYY - YYYY" pattern (e.g. from a
+     * company history/timeline section) looks like a phone number
+     * to the digit-based regex above but never actually is one.
+     */
+    private readonly YEAR_RANGE_REGEX =
+        /^(19|20)\d{2}\s*-\s*(19|20)\d{2}$/;
 
-    ];
+    public extract(pages: PageData[]): string[] {
 
-    public extract(
-        pages: PageData[]
-    ): string | null {
-
-        const orderedPages =
-            getPagesByPriority(
-                pages,
-                [
-                    "CONTACT",
-                    "LOCATION",
-                    "HOME",
-                    "ABOUT",
-                    "TEAM",
-                ]
-            );
+        const orderedPages = getPagesByPriority(
+            pages,
+            ["CONTACT", "LOCATION", "HOME", "ABOUT", "TEAM"]
+        );
 
         const candidates: PhoneCandidate[] = [];
 
@@ -68,43 +57,27 @@ class PhoneExtractor {
 
             for (const line of lines) {
 
-                const matches =
-                    line.match(this.PHONE_REGEX);
+                const matches = line.match(this.PHONE_REGEX);
 
                 if (!matches) {
                     continue;
                 }
 
-                const lower =
-                    line.toLowerCase();
+                const lower = line.toLowerCase();
 
-                /**
-                 * Ignore fax numbers.
-                 */
-                if (
-                    this.IGNORE.some(keyword =>
-                        lower.includes(keyword)
-                    )
-                ) {
+                if (this.IGNORE.some(keyword => lower.includes(keyword))) {
                     continue;
                 }
 
                 for (const match of matches) {
 
-                    const phone =
-                        this.normalizePhone(match);
+                    const phone = this.normalizePhone(match);
 
                     if (!phone) {
                         continue;
                     }
 
-                    candidates.push({
-
-                        phone,
-
-                        score: this.score(lower),
-
-                    });
+                    candidates.push({ phone, score: this.score(lower) });
 
                 }
 
@@ -112,80 +85,48 @@ class PhoneExtractor {
 
         }
 
-        if (!candidates.length) {
-            return null;
-        }
-
-        const uniquePhones =
-            unique(
-                candidates.map(
-                    candidate => candidate.phone
-                )
-            ).map(phone =>
-
-                candidates.find(
-                    candidate =>
-                        candidate.phone === phone
-                )!
-
-            );
-
-        uniquePhones.sort(
-            (a, b) =>
-                b.score - a.score
+        const ranked = topN(
+            candidates,
+            candidate => candidate.phone,
+            MAX_PHONES
         );
 
-        return uniquePhones[0].phone;
+        return ranked.map(candidate => candidate.phone);
 
     }
 
-    private score(
-        text: string
-    ): number {
+    private score(text: string): number {
 
         let score = 0;
 
         for (const keyword in this.PRIORITY) {
-
-            if (
-                text.includes(keyword)
-            ) {
-
-                score = Math.max(
-                    score,
-                    this.PRIORITY[keyword]
-                );
-
+            if (text.includes(keyword)) {
+                score = Math.max(score, this.PRIORITY[keyword]);
             }
-
         }
 
         return score;
 
     }
 
-    private normalizePhone(
-        phone: string
-    ): string {
+    private normalizePhone(phone: string): string {
 
-        let value =
-            normalizeWhitespace(phone);
+        let value = normalizeWhitespace(phone);
 
-        value = value.replace(
-            /[^+\d\s()-]/g,
-            ""
-        );
+        value = value.replace(/[^+\d\s()-]/g, "");
 
-        value = value
-            .replace(/\s+/g, " ")
-            .trim();
+        value = value.replace(/\s+/g, " ").trim();
 
-        const digits =
-            value.replace(/\D/g, "");
+        // Reject year ranges like "2008-2016" or "2017 - 2018" —
+        // these come from company history/timeline sections and
+        // pass the digit-count check below despite not being phones.
+        if (this.YEAR_RANGE_REGEX.test(value)) {
+            return "";
+        }
 
-        if (
-            digits.length < 8
-        ) {
+        const digits = value.replace(/\D/g, "");
+
+        if (digits.length < 8 || digits.length > 15) {
             return "";
         }
 

@@ -1,6 +1,7 @@
 import { PageData } from "../types/page";
 import {
     getPagesByPriority,
+    looksLikeNavigationGarbage,
     normalizeWhitespace,
 } from "../utils/extractor.utils";
 
@@ -22,28 +23,22 @@ class AboutExtractor {
         "contact",
         "careers",
         "menu",
+        "skip to content",
+        "payment methods",
     ];
 
-    public extract(
-        pages: PageData[]
-    ): string | null {
+    public extract(pages: PageData[]): string | null {
 
         const orderedPages = getPagesByPriority(
             pages,
-            [
-                "ABOUT",
-                "HOME",
-                "TEAM",
-                "CAREERS",
-            ]
+            ["ABOUT", "HOME", "TEAM", "CAREERS"]
         );
 
         for (const page of orderedPages) {
 
-            const paragraphs =
-                page.text
-                    .split(/\n{2,}/)
-                    .map(normalizeWhitespace);
+            const paragraphs = page.text
+                .split(/\n{2,}/)
+                .map(normalizeWhitespace);
 
             for (const paragraph of paragraphs) {
 
@@ -54,13 +49,15 @@ class AboutExtractor {
                     continue;
                 }
 
-                const lower =
-                    paragraph.toLowerCase();
+                if (looksLikeNavigationGarbage(paragraph)) {
+                    continue;
+                }
 
-                const blocked =
-                    this.BLACKLIST.some(word =>
-                        lower.includes(word)
-                    );
+                const lower = paragraph.toLowerCase();
+
+                const blocked = this.BLACKLIST.some(
+                    word => lower.includes(word)
+                );
 
                 if (blocked) {
                     continue;

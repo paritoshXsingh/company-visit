@@ -3,6 +3,8 @@ export interface CompanyInput {
     website: string;
 }
 
+export type CompanyStatus = "SUCCESS" | "PARTIAL" | "FAILED";
+
 export interface CompanyResult {
     companyName: string;
 
@@ -10,17 +12,30 @@ export interface CompanyResult {
 
     domain: string;
 
-    email: string | null;
+    emails: string[];
 
-    phone: string | null;
+    phones: string[];
 
-    address: string | null;
+    addresses: string[];
 
     logoLink: string | null;
 
     about: string | null;
 
-    status: "SUCCESS" | "FAILED";
+    social: string | null;
+
+    status: CompanyStatus;
+
+    /**
+     * True if the website was successfully opened at all, even if
+     * extraction afterward found little/nothing. False means we
+     * never got a response from the site (down, blocked, DNS
+     * failure, etc.) — a completely different failure mode from
+     * "opened fine but had sparse content."
+     */
+    siteReachable: boolean;
+
+    missingFields: string[];
 
     error: string | null;
 }

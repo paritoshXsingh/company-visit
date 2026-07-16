@@ -10,14 +10,20 @@ interface LogoCandidate {
 
 class LogoExtractor {
 
+    private readonly NEGATIVE_KEYWORDS = [
+        "hero",
+        "banner",
+        "slider",
+        "carousel",
+        "background",
+        "cover",
+    ];
+
     public extract(
         pages: PageData[]
     ): string | null {
 
-        const homepage = getFirstPage(
-            pages,
-            "HOME"
-        );
+        const homepage = getFirstPage(pages, "HOME");
 
         if (!homepage) {
             return null;
@@ -28,63 +34,20 @@ class LogoExtractor {
         const candidates: LogoCandidate[] = [];
 
         /**
-         * Open Graph image
-         */
-        this.addCandidate(
-            candidates,
-            $('meta[property="og:image"]').attr("content"),
-            homepage.url,
-            100
-        );
-
-        /**
-         * Twitter image
-         */
-        this.addCandidate(
-            candidates,
-            $('meta[name="twitter:image"]').attr("content"),
-            homepage.url,
-            95
-        );
-
-        /**
-         * Apple Touch Icon
-         */
-        this.addCandidate(
-            candidates,
-            $('link[rel="apple-touch-icon"]').attr("href"),
-            homepage.url,
-            90
-        );
-
-        /**
-         * Standard favicon
-         */
-        this.addCandidate(
-            candidates,
-            $('link[rel*="icon"]').attr("href"),
-            homepage.url,
-            80
-        );
-
-        /**
-         * Common logo selectors
+         * Actual logo elements in header/nav — highest confidence.
          */
         const selectors: Array<[string, number]> = [
 
-            ["img.logo", 90],
-
-            ["img[class*=logo]", 88],
-
-            ["img[id*=logo]", 88],
-
-            ["img[alt*=logo i]", 86],
-
-            ["a[class*=logo] img", 85],
-
-            ["header img", 70],
-
-            ["nav img", 65],
+            ["header img.logo", 100],
+            ["nav img.logo", 100],
+            ["a[class*=logo] img", 98],
+            ["img[class*=logo]", 95],
+            ["img[id*=logo]", 95],
+            ["img[alt*=logo i]", 93],
+            ["header img[src*=logo i]", 90],
+            ["nav img[src*=logo i]", 90],
+            ["header img", 60],
+            ["nav img", 55],
 
         ];
 
@@ -94,26 +57,70 @@ class LogoExtractor {
 
                 const src = $(element).attr("src");
 
-                this.addCandidate(
-                    candidates,
-                    src,
-                    homepage.url,
-                    score
-                );
+                this.addCandidate(candidates, src, homepage.url, score);
 
             });
 
         }
 
-        if (!candidates.length) {
+        /**
+         * Favicon / apple-touch-icon — reliable, small, brand-specific.
+         */
+        this.addCandidate(
+            candidates,
+            $('link[rel="apple-touch-icon"]').attr("href"),
+            homepage.url,
+            85
+        );
+
+        this.addCandidate(
+            candidates,
+            $('link[rel*="icon"]').attr("href"),
+            homepage.url,
+            80
+        );
+
+        /**
+         * OG / Twitter image — last resort only. These are almost
+         * always the marketing hero/banner image, not the logo.
+         */
+        this.addCandidate(
+            candidates,
+            $('meta[property="og:image"]').attr("content"),
+            homepage.url,
+            20
+        );
+
+        this.addCandidate(
+            candidates,
+            $('meta[name="twitter:image"]').attr("content"),
+            homepage.url,
+            15
+        );
+
+        const filtered = candidates.filter(
+            candidate => !this.isNegative(candidate.url)
+        );
+
+        const pool = filtered.length ? filtered : candidates;
+
+        if (!pool.length) {
             return null;
         }
 
-        candidates.sort(
-            (a, b) => b.score - a.score
-        );
+        pool.sort((a, b) => b.score - a.score);
 
-        return candidates[0].url;
+        return pool[0].url;
+
+    }
+
+    private isNegative(url: string): boolean {
+
+        const lower = url.toLowerCase();
+
+        return this.NEGATIVE_KEYWORDS.some(
+            keyword => lower.includes(keyword)
+        );
 
     }
 
@@ -128,33 +135,21 @@ class LogoExtractor {
             return;
         }
 
-        const normalized =
-            this.normalize(
-                src,
-                baseUrl
-            );
+        const normalized = this.normalize(src, baseUrl);
 
         if (!normalized) {
             return;
         }
 
-        const exists =
-            candidates.some(
-                candidate =>
-                    candidate.url === normalized
-            );
+        const exists = candidates.some(
+            candidate => candidate.url === normalized
+        );
 
         if (exists) {
             return;
         }
 
-        candidates.push({
-
-            url: normalized,
-
-            score,
-
-        });
+        candidates.push({ url: normalized, score });
 
     }
 
@@ -163,12 +158,29 @@ class LogoExtractor {
         baseUrl: string
     ): string | null {
 
+        const trimmed = logo.trim();
+
+        // Reject inline base64 data URIs — they can be tens of
+        // thousands of characters, blow past Excel's 32,767-char
+        // cell limit, and aren't useful as a "link" in a spreadsheet
+        // anyway (nothing to click through to).
+        if (trimmed.toLowerCase().startsWith("data:")) {
+            return null;
+        }
+
         try {
 
-            return new URL(
-                logo,
-                baseUrl
-            ).toString();
+            const url = new URL(trimmed, baseUrl).toString();
+
+            // Safety ceiling — a real logo URL should never
+            // realistically be this long; anything longer is
+            // almost certainly malformed or an encoded value
+            // that slipped past the data: check above.
+            if (url.length > 2000) {
+                return null;
+            }
+
+            return url;
 
         } catch {
 
