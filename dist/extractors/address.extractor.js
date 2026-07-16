@@ -47,11 +47,24 @@ class AddressExtractor {
         address: 50,
         location: 40,
     };
-    STRUCTURE_WORDS = [
-        "road", "street", "st.", "sector", "nagar", "colony",
-        "avenue", "lane", "block", "floor", "building", "tower",
-        "plot", "phase", "marg", "chowk", "society", "complex",
+    /**
+     * Words that essentially never appear as part of an unrelated
+     * compound adjective — safe to match on their own.
+     */
+    SAFE_STRUCTURE_WORDS = [
+        "road", "street", "nagar", "colony",
+        "avenue", "lane", "marg", "chowk", "building", "tower",
         "industrial area", "estate",
+    ];
+    /**
+     * Words that frequently show up in unrelated business jargon as
+     * hyphenated compounds ("sector-specific", "phase-wise",
+     * "floor-to-ceiling", "complex integration") — only trust these
+     * when there's an actual number next to them, the way they'd
+     * appear in a real address ("Sector 62", "Floor 5", "Plot 23").
+     */
+    NUMBER_ADJACENT_WORDS = [
+        "sector", "block", "floor", "phase", "society", "complex", "plot",
     ];
     INDIA_STATES = [
         "delhi", "mumbai", "maharashtra", "karnataka", "bangalore",
@@ -62,12 +75,6 @@ class AddressExtractor {
     ];
     INDIA_PIN_REGEX = /\b\d{6}\b/;
     EMAIL_REGEX = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
-    /**
-     * Contact-form field labels and site-wide footer/legal text
-     * frequently contain the word "address" or "office" too
-     * (e.g. "Email Address", "Registered Office" link in a footer
-     * nav list) without actually being an address themselves.
-     */
     BLACKLIST = [
         "full name",
         "email address",
@@ -87,6 +94,36 @@ class AddressExtractor {
         "accessibility statement",
         "hyperlink policy",
     ];
+    DISCLAIMER_PATTERNS = [
+        /\bany other\b/i,
+        /\bare not\b/i,
+        /\bis not\b/i,
+        /\bplease note\b/i,
+        /\bsubject to\b/i,
+        /\bin the event\b/i,
+        /\bnot owned or operated\b/i,
+        /\bnot responsible for\b/i,
+        /\ball content\b/i,
+        /\bwe reserve the right\b/i,
+        /\bby using this\b/i,
+        /\bapart from these\b/i,
+    ];
+    containsWord(value, word) {
+        const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return new RegExp(`\\b${escaped}\\b`, "i").test(value);
+    }
+    /**
+     * True only if the word is adjacent to a real number, the way
+     * it appears in an actual address: "Sector 62", "Sector-62",
+     * "Plot No. 23", "5th Floor". Rejects bare business-jargon use
+     * like "sector-specific" (word followed by a letter, not digit).
+     */
+    hasNumberAdjacentMatch(value, word) {
+        const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const wordThenNumber = new RegExp(`\\b${escaped}\\b[\\s-]*(no\\.?\\s*)?\\d+`, "i");
+        const numberThenWord = new RegExp(`\\d+(st|nd|rd|th)?[\\s-]*\\b${escaped}\\b`, "i");
+        return wordThenNumber.test(value) || numberThenWord.test(value);
+    }
     extract(pages) {
         const orderedPages = (0, extractor_utils_1.getPagesByPriority)(pages, ["CONTACT", "LOCATION", "ABOUT", "HOME"]);
         const candidates = [];
@@ -126,21 +163,30 @@ class AddressExtractor {
         }
         return candidates;
     }
+    hasStructuralEvidence(value) {
+        if (this.SAFE_STRUCTURE_WORDS.some(word => this.containsWord(value, word))) {
+            return true;
+        }
+        if (this.NUMBER_ADJACENT_WORDS.some(word => this.hasNumberAdjacentMatch(value, word))) {
+            return true;
+        }
+        return this.INDIA_PIN_REGEX.test(value);
+    }
     score(text) {
         const value = text.toLowerCase();
         let score = 0;
         for (const keyword in this.PRIORITY) {
-            if (value.includes(keyword)) {
+            if (this.containsWord(value, keyword)) {
                 score = Math.max(score, this.PRIORITY[keyword]);
             }
         }
         if (this.INDIA_PIN_REGEX.test(value)) {
             score += 60;
         }
-        if (this.INDIA_STATES.some(state => value.includes(state))) {
+        if (this.INDIA_STATES.some(state => this.containsWord(value, state))) {
             score += 40;
         }
-        if (this.STRUCTURE_WORDS.some(word => value.includes(word))) {
+        if (this.hasStructuralEvidence(value)) {
             score += 20;
         }
         return score;
@@ -159,13 +205,24 @@ class AddressExtractor {
         if (this.EMAIL_REGEX.test(text)) {
             return false;
         }
-        const hasKeyword = Object.keys(this.PRIORITY).some(keyword => value.includes(keyword));
+        if (this.DISCLAIMER_PATTERNS.some(pattern => pattern.test(text))) {
+            return false;
+        }
+        // A 6-digit India PIN code is strong, specific evidence on
+        // its own — real addresses have them, disclaimers/jargon/
+        // form labels don't. Don't also require a keyword in that case.
+        if (this.INDIA_PIN_REGEX.test(value)) {
+            return true;
+        }
+        // Without a PIN code, fall back to the stricter combination:
+        // must mention an office/address/location keyword AND show
+        // real structural evidence (street name, or a risky word like
+        // "sector"/"floor" adjacent to an actual number).
+        const hasKeyword = Object.keys(this.PRIORITY).some(keyword => this.containsWord(value, keyword));
         if (!hasKeyword) {
             return false;
         }
-        const hasStructure = this.STRUCTURE_WORDS.some(word => value.includes(word)) ||
-            this.INDIA_PIN_REGEX.test(value);
-        return hasStructure;
+        return this.hasStructuralEvidence(value);
     }
 }
 exports.default = new AddressExtractor();

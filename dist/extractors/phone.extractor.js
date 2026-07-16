@@ -17,11 +17,22 @@ class PhoneExtractor {
     };
     IGNORE = ["fax"];
     /**
-     * A bare "YYYY-YYYY" or "YYYY - YYYY" pattern (e.g. from a
-     * company history/timeline section) looks like a phone number
-     * to the digit-based regex above but never actually is one.
+     * A bare "YYYY-YYYY" range (e.g. from a company history/
+     * timeline section) — looks like a phone number to the
+     * digit-based regex above but never is one.
      */
     YEAR_RANGE_REGEX = /^(19|20)\d{2}\s*-\s*(19|20)\d{2}$/;
+    /**
+     * Full calendar dates — "15-07-2017", "2017-07-15",
+     * "15/07/2017" — picked up from "Last updated:" or blog/news
+     * post timestamps. These match the phone regex's digit-and-
+     * separator pattern despite clearly being dates, not numbers
+     * anyone would call.
+     */
+    DATE_PATTERNS = [
+        /^\d{1,2}[\/-]\d{1,2}[\/-](19|20)\d{2}$/, // dd-mm-yyyy / dd/mm/yyyy
+        /^(19|20)\d{2}[\/-]\d{1,2}[\/-]\d{1,2}$/, // yyyy-mm-dd / yyyy/mm/dd
+    ];
     extract(pages) {
         const orderedPages = (0, extractor_utils_1.getPagesByPriority)(pages, ["CONTACT", "LOCATION", "HOME", "ABOUT", "TEAM"]);
         const candidates = [];
@@ -61,10 +72,10 @@ class PhoneExtractor {
         let value = (0, extractor_utils_1.normalizeWhitespace)(phone);
         value = value.replace(/[^+\d\s()-]/g, "");
         value = value.replace(/\s+/g, " ").trim();
-        // Reject year ranges like "2008-2016" or "2017 - 2018" —
-        // these come from company history/timeline sections and
-        // pass the digit-count check below despite not being phones.
         if (this.YEAR_RANGE_REGEX.test(value)) {
+            return "";
+        }
+        if (this.DATE_PATTERNS.some(pattern => pattern.test(value))) {
             return "";
         }
         const digits = value.replace(/\D/g, "");
